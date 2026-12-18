@@ -1,12 +1,21 @@
 package com.colorfloor;
 
+import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.MapColor;
 import net.minecraft.registry.Registries;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
 
+import java.util.IdentityHashMap;
+import java.util.Map;
+
 public final class ColorMatcher {
+    private static final ColorType[] COLORS = ColorType.values();
+    private static final Map<Block, ColorType> NAME_COLOR_CACHE = new IdentityHashMap<>();
+    private static final Map<Block, Boolean> NO_NAME_MATCH_CACHE = new IdentityHashMap<>();
+    private static final Map<Integer, ColorType> MAP_COLOR_CACHE = new java.util.HashMap<>();
+
     private ColorMatcher() {
     }
 
@@ -15,10 +24,20 @@ public final class ColorMatcher {
             return null;
         }
 
-        String path = Registries.BLOCK.getId(state.getBlock()).getPath();
-        ColorType byName = detectByBlockName(path);
-        if (byName != null) {
-            return byName;
+        Block block = state.getBlock();
+        ColorType cached = NAME_COLOR_CACHE.get(block);
+        if (cached != null) {
+            return cached;
+        }
+
+        if (!NO_NAME_MATCH_CACHE.containsKey(block)) {
+            String path = Registries.BLOCK.getId(block).getPath();
+            ColorType byName = detectByBlockName(path);
+            if (byName != null) {
+                NAME_COLOR_CACHE.put(block, byName);
+                return byName;
+            }
+            NO_NAME_MATCH_CACHE.put(block, Boolean.TRUE);
         }
 
         MapColor mapColor = state.getMapColor(world, pos);
@@ -26,20 +45,29 @@ public final class ColorMatcher {
             return null;
         }
 
-        int rgb = mapColor.color;
+        return closestColorForRgb(mapColor.color);
+    }
+
+    private static ColorType closestColorForRgb(int rgb) {
+        ColorType cached = MAP_COLOR_CACHE.get(rgb);
+        if (cached != null) {
+            return cached;
+        }
+
         int r = (rgb >> 16) & 0xFF;
         int g = (rgb >> 8) & 0xFF;
         int b = rgb & 0xFF;
 
         ColorType closest = null;
         int bestDist = Integer.MAX_VALUE;
-        for (ColorType candidate : ColorType.values()) {
+        for (ColorType candidate : COLORS) {
             int dist = candidate.distanceSquaredTo(r, g, b);
             if (dist < bestDist) {
                 bestDist = dist;
                 closest = candidate;
             }
         }
+        MAP_COLOR_CACHE.put(rgb, closest);
         return closest;
     }
 

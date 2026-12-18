@@ -30,8 +30,8 @@ public class ColorFloorMod implements ModInitializer {
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
             config = ColorFloorConfig.load(LOGGER);
             manager.setConfig(config, server);
-            LOGGER.info("Color Floor ready! Mode: {}, Disappear: {}-{}s, Down to bedrock: {}. Edit config/colorfloor.json to change settings.",
-                    formatIntervalMode(), config.minDisappearSeconds, config.maxDisappearSeconds, config.disappearDownToBedrock);
+            LOGGER.info("Color Floor ready! Mode: {}, Disappear: {}-{}s, Range: {}, Down to bedrock: {}. Edit config/colorfloor.json to change settings.",
+                    formatIntervalMode(), config.minDisappearSeconds, config.maxDisappearSeconds, formatRangeMode(), config.disappearDownToBedrock);
         });
 
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) ->
@@ -40,7 +40,7 @@ public class ColorFloorMod implements ModInitializer {
         ServerTickEvents.END_SERVER_TICK.register(server -> manager.tick(server));
 
         // Always restore any vanished blocks when the server shuts down
-        ServerLifecycleEvents.SERVER_STOPPING.register(server -> manager.restoreAllBlocks(server));
+        ServerLifecycleEvents.SERVER_STOPPING.register(server -> manager.restoreAllBlocks(server, false));
 
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
                 dispatcher.register(CommandManager.literal("colorfloor")
@@ -69,6 +69,7 @@ public class ColorFloorMod implements ModInitializer {
                                             "Reloaded config/colorfloor.json (" + formatIntervalMode()
                                                     + ", countdown: " + (config.showCountdown ? "on" : "off")
                                                     + ", disappear: " + config.minDisappearSeconds + "-" + config.maxDisappearSeconds + "s"
+                                                    + ", range: " + formatRangeMode()
                                                     + ", bedrock drop: " + (config.disappearDownToBedrock ? "on" : "off") + ")."), false);
                                     return 1;
                                 }))
@@ -204,5 +205,12 @@ public class ColorFloorMod implements ModInitializer {
             return "random (" + config.minRandomIntervalSeconds + "-" + config.maxRandomIntervalSeconds + "s)";
         }
         return "fixed (" + config.intervalSeconds + "s)";
+    }
+
+    private static String formatRangeMode() {
+        if (config.useRenderDistance) {
+            return "render distance";
+        }
+        return config.horizontalRadius + " blocks";
     }
 }

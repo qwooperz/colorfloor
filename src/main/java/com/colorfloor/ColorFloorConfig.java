@@ -3,6 +3,7 @@ package com.colorfloor;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.server.MinecraftServer;
 import org.slf4j.Logger;
 
 import java.io.IOException;
@@ -27,13 +28,12 @@ public class ColorFloorConfig {
     public int warningSeconds = 5;
     public int minDisappearSeconds = 10;
     public int maxDisappearSeconds = 15;
-    public int horizontalRadius = 16;
+    public boolean useRenderDistance = true;
+    public int horizontalRadius = 160;
     public boolean disappearDownToBedrock = true;
     public int verticalUpRadius = 8;
     public int verticalDownRadius = 36;
     public boolean onlyPickNearbyColors = true;
-    public boolean forceKillIfNotOnColor = false;
-    public int killDelayTicks = 20;
     public boolean affectCreativeAndSpectator = false;
     public boolean protectBlockEntities = true;
     public boolean protectBedrockAndPortals = true;
@@ -103,8 +103,8 @@ public class ColorFloorConfig {
         }
         if (this.horizontalRadius < 4) {
             this.horizontalRadius = 4;
-        } else if (this.horizontalRadius > 48) {
-            this.horizontalRadius = 48;
+        } else if (this.horizontalRadius > 512) {
+            this.horizontalRadius = 512;
         }
         if (this.verticalUpRadius < 1) {
             this.verticalUpRadius = 1;
@@ -116,12 +116,17 @@ public class ColorFloorConfig {
         } else if (this.verticalDownRadius > 128) {
             this.verticalDownRadius = 128;
         }
-        if (this.killDelayTicks < 0) {
-            this.killDelayTicks = 0;
-        }
         if (this.enabledColors == null || this.getEnabledColorSet().isEmpty()) {
             this.enabledColors = defaultColorNames();
         }
+    }
+
+    public int getEffectiveHorizontalRadius(MinecraftServer server) {
+        if (this.useRenderDistance && server != null) {
+            int viewDistanceBlocks = server.getPlayerManager().getViewDistance() * 16;
+            return Math.max(16, Math.min(512, viewDistanceBlocks));
+        }
+        return this.horizontalRadius;
     }
 
     public Set<ColorType> getEnabledColorSet() {

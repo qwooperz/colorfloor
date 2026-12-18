@@ -1,9 +1,9 @@
 package com.colorfloor;
 
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
-import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
+import net.minecraft.network.packet.s2c.play.ChunkDataS2CPacket;
 import net.minecraft.network.packet.s2c.play.OverlayMessageS2CPacket;
 import net.minecraft.network.packet.s2c.play.SubtitleS2CPacket;
 import net.minecraft.network.packet.s2c.play.TitleFadeS2CPacket;
@@ -18,28 +18,67 @@ import net.minecraft.sound.SoundEvents;
 import net.minecraft.text.Style;
 import net.minecraft.text.Text;
 import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.Box;
-import net.minecraft.util.math.MathHelper;
+import net.minecraft.util.math.ChunkPos;
+import net.minecraft.util.math.ChunkSectionPos;
+import net.minecraft.world.Heightmap;
 import net.minecraft.world.World;
+import net.minecraft.world.chunk.ChunkSection;
+import net.minecraft.world.chunk.PalettedContainer;
+import net.minecraft.world.chunk.WorldChunk;
 import org.slf4j.Logger;
 
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
-import java.util.UUID;
 
 public class ColorFloorManager {
-    private static final int SILENT_SET_FLAGS = Block.NOTIFY_LISTENERS | Block.FORCE_STATE | Block.SKIP_DROPS;
+    private static final BlockState AIR_STATE = Blocks.AIR.getDefaultState();
+    private static final Set<Heightmap.Type> HEIGHTMAP_TYPES = EnumSet.of(
+            Heightmap.Type.MOTION_BLOCKING,
+            Heightmap.Type.MOTION_BLOCKING_NO_LEAVES,
+            Heightmap.Type.OCEAN_FLOOR,
+            Heightmap.Type.WORLD_SURFACE
+    );
 
     public enum Phase {
         WAITING,
         WARNING,
         DISAPPEARED
+    }
+
+    private static final class SectionSnapshot {
+        final int sectionIndex;
+        final PalettedContainer<BlockState> original;
+        final long[] clearedMask; // 4096 bits = 64 longs (512 bytes)
+
+        SectionSnapshot(int sectionIndex, PalettedContainer<BlockState> original, long[] clearedMask) {
+            this.sectionIndex = sectionIndex;
+            this.original = original;
+            this.clearedMask = clearedMask;
+        }
+    }
+
+    private static final class ChunkYRange {
+        int minY;
+        int maxY;
+
+        ChunkYRange(int minY, int maxY) {
+            this.minY = minY;
+            this.maxY = maxY;
+        }
+
+        void expand(int otherMinY, int otherMaxY) {
+            if (otherMinY < this.minY) {
+                this.minY = otherMinY;
+            }
+            if (otherMaxY > this.maxY) {
+                this.maxY = otherMaxY;
+            }
+        }
     }
 
     private final Logger logger;
@@ -50,10 +89,8 @@ public class ColorFloorManager {
     private int phaseTicksRemaining;
     private ColorType activeColor = null;
 
-    // Stores disappeared blocks per dimension so worlds restore accurately
-    private final Map<RegistryKey<World>, Map<BlockPos, BlockState>> savedBlocks = new HashMap<>();
-    private final Map<UUID, Integer> unsafeTicksByPlayer = new HashMap<>();
-    private final Set<UUID> roundParticipants = new HashSet<>();
+    // Compact per-chunk-section snapshots (PalettedContainer + 512-byte bitmask) for low memory at render distance
+    private final Map<RegistryKey<World>, Map<Long, List<SectionSnapshot>>> savedChunks = new HashMap<>();
 
     public ColorFloorManager(ColorFloorConfig config, Logger logger) {
         this.config = config;
@@ -152,12 +189,6 @@ public class ColorFloorManager {
         }
 
         if (this.phase == Phase.DISAPPEARED) {
-            List<ServerPlayerEntity> eligible = getEligiblePlayers(server);
-
-            if (this.config.forceKillIfNotOnColor && this.activeColor != null) {
-                checkUnsafePlayers(eligible, this.activeColor);
-            }
-
             this.phaseTicksRemaining--;
             if (this.phaseTicksRemaining > 0 && this.phaseTicksRemaining % 20 == 0) {
                 int secs = this.phaseTicksRemaining / 20;
@@ -224,8 +255,7 @@ public class ColorFloorManager {
     }
 
     private void startNewRound(MinecraftServer server, List<ServerPlayerEntity> eligible) {
-        this.activeColor = pickColor(eligible);
-        this.unsafeTicksByPlayer.clear();
+        this.activeColor = pickColor(server, eligible);
 
         if (this.config.warningSeconds <= 0) {
             triggerDisappear(server, eligible);
@@ -249,8 +279,8 @@ public class ColorFloorManager {
     }
 
     private void triggerDisappear(MinecraftServer server, List<ServerPlayerEntity> eligible) {
-        if (!this.savedBlocks.isEmpty()) {
-            restoreAllBlocks(server);
+        if (!this.savedChunks.isEmpty()) {
+            restoreAllBlocks(server, true);
         }
 
         int min = this.config.minDisappearSeconds;
@@ -259,61 +289,91 @@ public class ColorFloorManager {
 
         this.phase = Phase.DISAPPEARED;
         this.phaseTicksRemaining = durationSeconds * 20;
-        this.unsafeTicksByPlayer.clear();
-        this.roundParticipants.clear();
-        for (ServerPlayerEntity player : eligible) {
-            this.roundParticipants.add(player.getUuid());
-        }
 
-        BlockPos.Mutable mutable = new BlockPos.Mutable();
-        int hRadius = this.config.horizontalRadius;
+        int hRadius = this.config.getEffectiveHorizontalRadius(server);
+        int chunkRadius = (hRadius + 15) >> 4;
+        int chunkRadiusSq = chunkRadius * chunkRadius;
         int upRadius = this.config.verticalUpRadius;
         int downRadius = this.config.verticalDownRadius;
 
+        // Deduplicate chunks across all eligible players per dimension
+        Map<RegistryKey<World>, Map<Long, ChunkYRange>> chunksByWorld = new HashMap<>();
         for (ServerPlayerEntity player : eligible) {
             ServerWorld world = player.getServerWorld();
             RegistryKey<World> worldKey = world.getRegistryKey();
-            Map<BlockPos, BlockState> worldSaved = this.savedBlocks.computeIfAbsent(worldKey, k -> new HashMap<>());
+            Map<Long, ChunkYRange> worldChunks = chunksByWorld.computeIfAbsent(worldKey, k -> new HashMap<>());
 
-            int px = player.getBlockX();
+            int pcx = player.getChunkPos().x;
+            int pcz = player.getChunkPos().z;
             int py = player.getBlockY();
-            int pz = player.getBlockZ();
 
             int minY = this.config.disappearDownToBedrock
                     ? world.getBottomY()
                     : Math.max(world.getBottomY(), py - downRadius);
             int maxY = Math.min(world.getTopY() - 1, py + upRadius);
+            if (minY > maxY) {
+                continue;
+            }
 
-            for (int x = px - hRadius; x <= px + hRadius; x++) {
-                for (int z = pz - hRadius; z <= pz + hRadius; z++) {
-                    if (!world.getChunkManager().isChunkLoaded(x >> 4, z >> 4)) {
+            for (int dcx = -chunkRadius; dcx <= chunkRadius; dcx++) {
+                int dcxSq = dcx * dcx;
+                for (int dcz = -chunkRadius; dcz <= chunkRadius; dcz++) {
+                    if (dcxSq + dcz * dcz > chunkRadiusSq) {
                         continue;
                     }
-                    for (int y = minY; y <= maxY; y++) {
-                        mutable.set(x, y, z);
-                        if (worldSaved.containsKey(mutable)) {
-                            continue;
-                        }
-
-                        BlockState state = world.getBlockState(mutable);
-                        if (state.isAir()) {
-                            continue;
-                        }
-                        if (this.config.protectBedrockAndPortals && isProtectedBlock(state)) {
-                            continue;
-                        }
-                        if (this.config.protectBlockEntities && world.getBlockEntity(mutable) != null) {
-                            continue;
-                        }
-                        if (ColorMatcher.matches(world, mutable, state, this.activeColor)) {
-                            continue;
-                        }
-
-                        worldSaved.put(mutable.toImmutable(), state);
-                        world.setBlockState(mutable, Blocks.AIR.getDefaultState(), SILENT_SET_FLAGS);
+                    long chunkKey = ChunkPos.toLong(pcx + dcx, pcz + dcz);
+                    ChunkYRange existing = worldChunks.get(chunkKey);
+                    if (existing == null) {
+                        worldChunks.put(chunkKey, new ChunkYRange(minY, maxY));
+                    } else {
+                        existing.expand(minY, maxY);
                     }
                 }
             }
+        }
+
+        BlockPos.Mutable mutable = new BlockPos.Mutable();
+        boolean protectBedrock = this.config.protectBedrockAndPortals;
+        boolean protectBE = this.config.protectBlockEntities;
+        ColorType targetColor = this.activeColor;
+
+        int totalClearedBlocks = 0;
+        int totalModifiedChunks = 0;
+
+        for (Map.Entry<RegistryKey<World>, Map<Long, ChunkYRange>> worldEntry : chunksByWorld.entrySet()) {
+            ServerWorld world = server.getWorld(worldEntry.getKey());
+            if (world == null) {
+                continue;
+            }
+            Map<Long, List<SectionSnapshot>> worldSaved = this.savedChunks.computeIfAbsent(worldEntry.getKey(), k -> new HashMap<>());
+
+            for (Map.Entry<Long, ChunkYRange> chunkEntry : worldEntry.getValue().entrySet()) {
+                long chunkKey = chunkEntry.getKey();
+                int cx = ChunkPos.getPackedX(chunkKey);
+                int cz = ChunkPos.getPackedZ(chunkKey);
+
+                WorldChunk chunk = world.getChunkManager().getWorldChunk(cx, cz);
+                if (chunk == null) {
+                    continue;
+                }
+
+                ChunkYRange range = chunkEntry.getValue();
+                int clearedInChunk = clearChunk(world, chunk, range.minY, range.maxY, targetColor,
+                        protectBedrock, protectBE, mutable, worldSaved, chunkKey);
+
+                if (clearedInChunk > 0) {
+                    totalClearedBlocks += clearedInChunk;
+                    totalModifiedChunks++;
+                    Heightmap.populateHeightmaps(chunk, HEIGHTMAP_TYPES);
+                    chunk.setNeedsSaving(true);
+                    sendChunkToWatchers(world, chunk);
+                }
+            }
+        }
+
+        if (totalClearedBlocks > 0) {
+            this.logger.info("Cleared {} blocks across {} chunks (radius {} blocks).",
+                    totalClearedBlocks, totalModifiedChunks, hRadius);
         }
 
         Text disappearTitle = this.activeColor.getStyledTitle();
@@ -329,61 +389,98 @@ public class ColorFloorManager {
         syncCountdown(server);
     }
 
-    private void checkUnsafePlayers(List<ServerPlayerEntity> eligible, ColorType target) {
-        for (ServerPlayerEntity player : eligible) {
-            UUID id = player.getUuid();
-            if (!this.roundParticipants.contains(id) || !player.isAlive()) {
-                this.unsafeTicksByPlayer.remove(id);
+    private int clearChunk(
+            ServerWorld world,
+            WorldChunk chunk,
+            int minY,
+            int maxY,
+            ColorType targetColor,
+            boolean protectBedrock,
+            boolean protectBE,
+            BlockPos.Mutable mutable,
+            Map<Long, List<SectionSnapshot>> worldSaved,
+            long chunkKey
+    ) {
+        ChunkSection[] sections = chunk.getSectionArray();
+        int minSectionY = ChunkSectionPos.getSectionCoord(minY);
+        int maxSectionY = ChunkSectionPos.getSectionCoord(maxY);
+        int baseX = chunk.getPos().getStartX();
+        int baseZ = chunk.getPos().getStartZ();
+
+        List<SectionSnapshot> snapshots = null;
+        int clearedCount = 0;
+
+        for (int sectionY = minSectionY; sectionY <= maxSectionY; sectionY++) {
+            int sectionIndex = world.sectionCoordToIndex(sectionY);
+            if (sectionIndex < 0 || sectionIndex >= sections.length) {
+                continue;
+            }
+            ChunkSection section = sections[sectionIndex];
+            if (section == null || section.isEmpty()) {
                 continue;
             }
 
-            if (isStandingOnColor(player, target)) {
-                this.unsafeTicksByPlayer.put(id, 0);
-            } else {
-                int ticks = this.unsafeTicksByPlayer.getOrDefault(id, 0) + 1;
-                if (ticks >= this.config.killDelayTicks) {
-                    this.unsafeTicksByPlayer.remove(id);
-                    this.roundParticipants.remove(id);
-                    ServerWorld world = player.getServerWorld();
-                    player.damage(world.getDamageSources().outOfWorld(), Float.MAX_VALUE);
-                } else {
-                    this.unsafeTicksByPlayer.put(id, ticks);
-                }
-            }
-        }
-    }
+            int sectionBaseY = sectionY << 4;
+            int localMinY = Math.max(0, minY - sectionBaseY);
+            int localMaxY = Math.min(15, maxY - sectionBaseY);
 
-    private boolean isStandingOnColor(ServerPlayerEntity player, ColorType target) {
-        ServerWorld world = player.getServerWorld();
-        Box box = player.getBoundingBox();
-        double eps = 0.02;
+            PalettedContainer<BlockState> originalCopy = null;
+            long[] clearedMask = null;
 
-        double[] sampleX = {box.minX + eps, box.maxX - eps, (box.minX + box.maxX) * 0.5};
-        double[] sampleZ = {box.minZ + eps, box.maxZ - eps, (box.minZ + box.maxZ) * 0.5};
-        int[] sampleY = {
-                MathHelper.floor(box.minY - 0.06),
-                MathHelper.floor(box.minY + 0.02)
-        };
+            for (int ly = localMinY; ly <= localMaxY; ly++) {
+                int wy = sectionBaseY + ly;
+                int yOffset = ly << 8;
+                for (int lz = 0; lz < 16; lz++) {
+                    int wz = baseZ + lz;
+                    int yzOffset = yOffset | (lz << 4);
+                    for (int lx = 0; lx < 16; lx++) {
+                        BlockState state = section.getBlockState(lx, ly, lz);
+                        if (state.isAir()) {
+                            continue;
+                        }
+                        if (protectBedrock && isProtectedBlock(state)) {
+                            continue;
+                        }
 
-        BlockPos.Mutable mutable = new BlockPos.Mutable();
-        for (int y : sampleY) {
-            for (double x : sampleX) {
-                for (double z : sampleZ) {
-                    mutable.set(MathHelper.floor(x), y, MathHelper.floor(z));
-                    BlockState state = world.getBlockState(mutable);
-                    if (!state.isAir() && ColorMatcher.matches(world, mutable, state, target)) {
-                        return true;
+                        int wx = baseX + lx;
+                        mutable.set(wx, wy, wz);
+
+                        if (protectBE && state.hasBlockEntity() && chunk.getBlockEntity(mutable) != null) {
+                            continue;
+                        }
+                        if (ColorMatcher.matches(world, mutable, state, targetColor)) {
+                            continue;
+                        }
+
+                        if (originalCopy == null) {
+                            originalCopy = section.getBlockStateContainer().copy();
+                            clearedMask = new long[64];
+                        }
+
+                        int idx = yzOffset | lx;
+                        clearedMask[idx >>> 6] |= (1L << (idx & 63));
+                        section.setBlockState(lx, ly, lz, AIR_STATE, false);
+                        clearedCount++;
                     }
                 }
             }
+
+            if (originalCopy != null) {
+                if (snapshots == null) {
+                    snapshots = new ArrayList<>();
+                }
+                snapshots.add(new SectionSnapshot(sectionIndex, originalCopy, clearedMask));
+            }
         }
-        return false;
+
+        if (snapshots != null) {
+            worldSaved.put(chunkKey, snapshots);
+        }
+        return clearedCount;
     }
 
     private void finishRound(MinecraftServer server) {
-        restoreAllBlocks(server);
-        this.unsafeTicksByPlayer.clear();
-        this.roundParticipants.clear();
+        restoreAllBlocks(server, true);
         this.activeColor = null;
         this.phase = Phase.WAITING;
         this.phaseTicksRemaining = rollNextIntervalTicks();
@@ -399,31 +496,91 @@ public class ColorFloorManager {
     }
 
     public int restoreAllBlocks(MinecraftServer server) {
+        return restoreAllBlocks(server, true);
+    }
+
+    public int restoreAllBlocks(MinecraftServer server, boolean sendPackets) {
         int restoredCount = 0;
-        for (Map.Entry<RegistryKey<World>, Map<BlockPos, BlockState>> dimEntry : this.savedBlocks.entrySet()) {
+        int restoredChunks = 0;
+
+        for (Map.Entry<RegistryKey<World>, Map<Long, List<SectionSnapshot>>> dimEntry : this.savedChunks.entrySet()) {
             ServerWorld world = server.getWorld(dimEntry.getKey());
             if (world == null) {
                 continue;
             }
-            for (Map.Entry<BlockPos, BlockState> blockEntry : dimEntry.getValue().entrySet()) {
-                BlockPos pos = blockEntry.getKey();
-                world.setBlockState(pos, blockEntry.getValue(), SILENT_SET_FLAGS);
-                restoredCount++;
+
+            for (Map.Entry<Long, List<SectionSnapshot>> chunkEntry : dimEntry.getValue().entrySet()) {
+                long chunkKey = chunkEntry.getKey();
+                int cx = ChunkPos.getPackedX(chunkKey);
+                int cz = ChunkPos.getPackedZ(chunkKey);
+
+                WorldChunk chunk = world.getChunk(cx, cz);
+                ChunkSection[] sections = chunk.getSectionArray();
+                int restoredInChunk = 0;
+
+                for (SectionSnapshot snapshot : chunkEntry.getValue()) {
+                    if (snapshot.sectionIndex < 0 || snapshot.sectionIndex >= sections.length) {
+                        continue;
+                    }
+                    ChunkSection section = sections[snapshot.sectionIndex];
+                    if (section == null) {
+                        continue;
+                    }
+
+                    for (int wordIndex = 0; wordIndex < 64; wordIndex++) {
+                        long word = snapshot.clearedMask[wordIndex];
+                        while (word != 0L) {
+                            int bit = Long.numberOfTrailingZeros(word);
+                            int idx = (wordIndex << 6) | bit;
+                            int lx = idx & 15;
+                            int lz = (idx >>> 4) & 15;
+                            int ly = (idx >>> 8) & 15;
+
+                            BlockState originalState = snapshot.original.get(lx, ly, lz);
+                            section.setBlockState(lx, ly, lz, originalState, false);
+                            restoredInChunk++;
+                            word &= word - 1;
+                        }
+                    }
+                }
+
+                if (restoredInChunk > 0) {
+                    restoredCount += restoredInChunk;
+                    restoredChunks++;
+                    Heightmap.populateHeightmaps(chunk, HEIGHTMAP_TYPES);
+                    chunk.setNeedsSaving(true);
+                    if (sendPackets) {
+                        sendChunkToWatchers(world, chunk);
+                    }
+                }
             }
         }
-        this.savedBlocks.clear();
+
+        this.savedChunks.clear();
         if (this.phase == Phase.DISAPPEARED) {
             this.phase = Phase.WAITING;
             this.phaseTicksRemaining = rollNextIntervalTicks();
             this.activeColor = null;
-            this.unsafeTicksByPlayer.clear();
-            this.roundParticipants.clear();
         }
         if (restoredCount > 0) {
-            this.logger.info("Restored {} blocks.", restoredCount);
+            this.logger.info("Restored {} blocks across {} chunks.", restoredCount, restoredChunks);
         }
-        syncCountdown(server);
+        if (sendPackets) {
+            syncCountdown(server);
+        }
         return restoredCount;
+    }
+
+    private void sendChunkToWatchers(ServerWorld world, WorldChunk chunk) {
+        List<ServerPlayerEntity> watchers = world.getChunkManager().chunkLoadingManager
+                .getPlayersWatchingChunk(chunk.getPos(), false);
+        if (watchers.isEmpty()) {
+            return;
+        }
+        ChunkDataS2CPacket packet = new ChunkDataS2CPacket(chunk, world.getLightingProvider(), null, null);
+        for (ServerPlayerEntity player : watchers) {
+            player.networkHandler.sendPacket(packet);
+        }
     }
 
     private void nudgeOutOfSolidBlocks(ServerPlayerEntity player) {
@@ -446,7 +603,7 @@ public class ColorFloorManager {
         return !world.getBlockState(pos).getCollisionShape(world, pos).isEmpty();
     }
 
-    private ColorType pickColor(List<ServerPlayerEntity> eligible) {
+    private ColorType pickColor(MinecraftServer server, List<ServerPlayerEntity> eligible) {
         Set<ColorType> allowed = this.config.getEnabledColorSet();
         if (allowed.isEmpty()) {
             allowed = EnumSet.allOf(ColorType.class);
@@ -454,7 +611,7 @@ public class ColorFloorManager {
 
         if (this.config.onlyPickNearbyColors) {
             EnumSet<ColorType> nearby = EnumSet.noneOf(ColorType.class);
-            int scanRadius = Math.min(this.config.horizontalRadius, 16);
+            int scanRadius = Math.min(this.config.getEffectiveHorizontalRadius(server), 16);
             BlockPos.Mutable mutable = new BlockPos.Mutable();
 
             for (ServerPlayerEntity player : eligible) {
