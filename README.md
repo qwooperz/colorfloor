@@ -2,6 +2,11 @@
 
 Every so often, a color name pops up big on your screen. Stand on a block of that color before the countdown hits zero — because every block that is NOT that color disappears for 10 to 15 seconds!
 
+## Download & Install
+1. Go to the **Releases** page on the right side of this repo and download `colorfloor-1.0.0.jar`.
+2. Put it inside your `.minecraft/mods/` folder (along with **Fabric Loader** and **Fabric API** for Minecraft **1.21.1**).
+3. Launch the game once and `config/colorfloor.json` will appear automatically!
+
 ## Build Requirements
 - **Gradle 9.8.0 or newer** (configured with `net.fabricmc.fabric-loom-remap` `1.19.3`)
 - **Java 25** to run Gradle / Fabric Loom 1.19.3
