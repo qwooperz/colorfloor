@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "colorfloor",
+  "version": "${version}",
+  "name": "Color Floor",
+  "description": "Every so often, a color name pops up on your screen. Stand on that color before every other block disappears for 10 to 15 seconds!",
+  "authors": [
+    "ColorFloor"
+  ],
+  "license": "MIT",
+  "environment": "*",
+  "entrypoints": {
+    "main": [
+      "com.colorfloor.ColorFloorMod"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.15.0",
+    "minecraft": "~1.21.1",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "enabled": true,
+  "intervalSeconds": 60,
+  "warningSeconds": 5,
+  "minDisappearSeconds": 10,
+  "maxDisappearSeconds": 15,
+  "horizontalRadius": 16,
+  "verticalUpRadius": 8,
+  "verticalDownRadius": 36,
+  "onlyPickNearbyColors": true,
+  "forceKillIfNotOnColor": true,
+  "killDelayTicks": 20,
+  "affectCreativeAndSpectator": false,
+  "protectBlockEntities": true,
+  "protectBedrockAndPortals": true,
+  "enabledColors": [
+    "RED",
+    "ORANGE",
+    "YELLOW",
+    "GREEN",
+    "BLUE",
+    "PURPLE",
+    "PINK",
+    "BROWN",
+    "WHITE",
+    "GRAY",
+    "BLACK"
+  ]
+}

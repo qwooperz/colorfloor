@@ -1,0 +1,120 @@
+package com.colorfloor;
+
+import net.minecraft.block.BlockState;
+import net.minecraft.block.MapColor;
+import net.minecraft.registry.Registries;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.world.World;
+
+public final class ColorMatcher {
+    private ColorMatcher() {
+    }
+
+    public static ColorType detectColor(World world, BlockPos pos, BlockState state) {
+        if (state.isAir()) {
+            return null;
+        }
+
+        String path = Registries.BLOCK.getId(state.getBlock()).getPath();
+        ColorType byName = detectByBlockName(path);
+        if (byName != null) {
+            return byName;
+        }
+
+        MapColor mapColor = state.getMapColor(world, pos);
+        if (mapColor == null || mapColor.id == 0) {
+            return null;
+        }
+
+        int rgb = mapColor.color;
+        int r = (rgb >> 16) & 0xFF;
+        int g = (rgb >> 8) & 0xFF;
+        int b = rgb & 0xFF;
+
+        ColorType closest = null;
+        int bestDist = Integer.MAX_VALUE;
+        for (ColorType candidate : ColorType.values()) {
+            int dist = candidate.distanceSquaredTo(r, g, b);
+            if (dist < bestDist) {
+                bestDist = dist;
+                closest = candidate;
+            }
+        }
+        return closest;
+    }
+
+    public static boolean matches(World world, BlockPos pos, BlockState state, ColorType target) {
+        return detectColor(world, pos, state) == target;
+    }
+
+    private static ColorType detectByBlockName(String path) {
+        // Explicit dye prefixes first (check multi-word prefixes before short ones)
+        if (path.startsWith("light_blue_")) return ColorType.BLUE;
+        if (path.startsWith("light_gray_")) return ColorType.GRAY;
+        if (path.startsWith("red_")) return ColorType.RED;
+        if (path.startsWith("orange_")) return ColorType.ORANGE;
+        if (path.startsWith("yellow_")) return ColorType.YELLOW;
+        if (path.startsWith("lime_")) return ColorType.GREEN;
+        if (path.startsWith("green_")) return ColorType.GREEN;
+        if (path.startsWith("cyan_")) return ColorType.BLUE;
+        if (path.startsWith("blue_")) return ColorType.BLUE;
+        if (path.startsWith("purple_")) return ColorType.PURPLE;
+        if (path.startsWith("magenta_")) return ColorType.PURPLE;
+        if (path.startsWith("pink_")) return ColorType.PINK;
+        if (path.startsWith("brown_")) return ColorType.BROWN;
+        if (path.startsWith("white_")) return ColorType.WHITE;
+        if (path.startsWith("gray_")) return ColorType.GRAY;
+        if (path.startsWith("black_")) return ColorType.BLACK;
+
+        // Common natural blocks so colors feel intuitive in survival
+        if (path.equals("netherrack") || path.startsWith("crimson_") || path.contains("nether_brick") || path.contains("nether_wart")) {
+            return ColorType.RED;
+        }
+        if (path.equals("soul_sand") || path.equals("soul_soil")) {
+            return ColorType.BROWN;
+        }
+        if (path.contains("sand") || path.equals("end_stone") || path.equals("end_stone_bricks")) {
+            return ColorType.YELLOW;
+        }
+        if (path.startsWith("cherry_")) {
+            return ColorType.PINK;
+        }
+        if (path.startsWith("warped_")) {
+            return ColorType.BLUE;
+        }
+        if (path.equals("grass_block") || path.equals("short_grass") || path.equals("tall_grass")
+                || path.startsWith("moss_") || path.endsWith("_leaves")) {
+            return ColorType.GREEN;
+        }
+        if (path.equals("dirt") || path.equals("coarse_dirt") || path.equals("rooted_dirt")
+                || path.equals("podzol") || path.equals("mud") || path.equals("packed_mud")
+                || path.startsWith("oak_") || path.startsWith("spruce_") || path.startsWith("dark_oak_")
+                || path.startsWith("jungle_") || path.startsWith("acacia_") || path.startsWith("mangrove_")) {
+            return ColorType.BROWN;
+        }
+        if (path.equals("snow") || path.equals("snow_block") || path.equals("powder_snow")
+                || path.contains("quartz") || path.equals("calcite") || path.contains("diorite")
+                || path.equals("bone_block") || path.startsWith("birch_")) {
+            return ColorType.WHITE;
+        }
+        if (path.equals("stone") || path.equals("cobblestone") || path.contains("deepslate")
+                || path.contains("andesite") || path.contains("tuff") || path.equals("gravel")) {
+            return ColorType.GRAY;
+        }
+        if (path.equals("obsidian") || path.equals("crying_obsidian") || path.contains("blackstone")
+                || path.equals("coal_block") || path.equals("bedrock") || path.contains("basalt")) {
+            return ColorType.BLACK;
+        }
+        if (path.equals("water") || path.equals("ice") || path.equals("packed_ice") || path.equals("blue_ice")) {
+            return ColorType.BLUE;
+        }
+        if (path.equals("lava")) {
+            return ColorType.ORANGE;
+        }
+        if (path.equals("terracotta")) {
+            return ColorType.ORANGE;
+        }
+
+        return null;
+    }
+}
