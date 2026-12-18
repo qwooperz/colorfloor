@@ -20,14 +20,19 @@ public class ColorFloorConfig {
 
     public boolean enabled = true;
     public int intervalSeconds = 60;
+    public boolean randomInterval = false;
+    public int minRandomIntervalSeconds = 20;
+    public int maxRandomIntervalSeconds = 120;
+    public boolean showCountdown = true;
     public int warningSeconds = 5;
     public int minDisappearSeconds = 10;
     public int maxDisappearSeconds = 15;
     public int horizontalRadius = 16;
+    public boolean disappearDownToBedrock = true;
     public int verticalUpRadius = 8;
     public int verticalDownRadius = 36;
     public boolean onlyPickNearbyColors = true;
-    public boolean forceKillIfNotOnColor = true;
+    public boolean forceKillIfNotOnColor = false;
     public int killDelayTicks = 20;
     public boolean affectCreativeAndSpectator = false;
     public boolean protectBlockEntities = true;
@@ -80,6 +85,12 @@ public class ColorFloorConfig {
     public void sanitize() {
         if (this.intervalSeconds < 5) {
             this.intervalSeconds = 5;
+        }
+        if (this.minRandomIntervalSeconds < 5) {
+            this.minRandomIntervalSeconds = 5;
+        }
+        if (this.maxRandomIntervalSeconds < this.minRandomIntervalSeconds) {
+            this.maxRandomIntervalSeconds = this.minRandomIntervalSeconds;
         }
         if (this.warningSeconds < 0) {
             this.warningSeconds = 0;

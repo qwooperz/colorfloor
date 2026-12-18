@@ -1,5 +1,6 @@
 package com.colorfloor;
 
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
@@ -57,14 +58,40 @@ public class ColorFloorManager {
     public ColorFloorManager(ColorFloorConfig config, Logger logger) {
         this.config = config;
         this.logger = logger;
-        this.phaseTicksRemaining = config.intervalSeconds * 20;
+        this.phaseTicksRemaining = rollNextIntervalTicks();
     }
 
-    public void setConfig(ColorFloorConfig config) {
+    public void setConfig(ColorFloorConfig config, MinecraftServer server) {
         this.config = config;
-        if (this.phase == Phase.WAITING && this.phaseTicksRemaining > config.intervalSeconds * 20) {
-            this.phaseTicksRemaining = config.intervalSeconds * 20;
+        if (this.phase == Phase.WAITING) {
+            if (!config.randomInterval && this.phaseTicksRemaining > config.intervalSeconds * 20) {
+                this.phaseTicksRemaining = config.intervalSeconds * 20;
+            } else if (config.randomInterval && this.phaseTicksRemaining > config.maxRandomIntervalSeconds * 20) {
+                this.phaseTicksRemaining = rollNextIntervalTicks();
+            }
         }
+        if (server != null) {
+            syncCountdown(server);
+        }
+    }
+
+    public void resetWaitingTimer(MinecraftServer server) {
+        if (this.phase == Phase.WAITING) {
+            this.phaseTicksRemaining = rollNextIntervalTicks();
+        }
+        if (server != null) {
+            syncCountdown(server);
+        }
+    }
+
+    private int rollNextIntervalTicks() {
+        if (this.config.randomInterval) {
+            int min = this.config.minRandomIntervalSeconds;
+            int max = this.config.maxRandomIntervalSeconds;
+            int seconds = (min >= max) ? min : min + this.random.nextInt(max - min + 1);
+            return seconds * 20;
+        }
+        return this.config.intervalSeconds * 20;
     }
 
     public ColorFloorConfig getConfig() {
@@ -85,17 +112,19 @@ public class ColorFloorManager {
 
     public void tick(MinecraftServer server) {
         if (this.phase == Phase.WAITING) {
-            if (!this.config.enabled) {
-                return;
-            }
             List<ServerPlayerEntity> eligible = getEligiblePlayers(server);
-            if (eligible.isEmpty()) {
+            if (!this.config.enabled || eligible.isEmpty()) {
+                if (server.getTicks() % 20 == 0) {
+                    syncCountdown(server);
+                }
                 return;
             }
 
             this.phaseTicksRemaining--;
             if (this.phaseTicksRemaining <= 0) {
                 startNewRound(server, eligible);
+            } else if (this.phaseTicksRemaining % 20 == 0) {
+                syncCountdown(server);
             }
             return;
         }
@@ -113,6 +142,7 @@ public class ColorFloorManager {
                     player.networkHandler.sendPacket(new OverlayMessageS2CPacket(warningText));
                     playSound(player, SoundEvents.ENTITY_EXPERIENCE_ORB_PICKUP, 0.7f, pitch);
                 }
+                syncCountdown(server);
             }
 
             if (this.phaseTicksRemaining <= 0) {
@@ -136,6 +166,7 @@ public class ColorFloorManager {
                 for (ServerPlayerEntity player : server.getPlayerManager().getPlayerList()) {
                     player.networkHandler.sendPacket(new OverlayMessageS2CPacket(actionbar));
                 }
+                syncCountdown(server);
             }
 
             if (this.phaseTicksRemaining <= 0) {
@@ -154,6 +185,42 @@ public class ColorFloorManager {
         }
         startNewRound(server, eligible);
         return true;
+    }
+
+    public CountdownPayload buildCountdownPayload(MinecraftServer server) {
+        if (!this.config.showCountdown) {
+            return CountdownPayload.HIDDEN;
+        }
+        int secs = getSecondsRemaining();
+        if (this.phase == Phase.WAITING) {
+            if (!this.config.enabled || this.config.randomInterval || getEligiblePlayers(server).isEmpty()) {
+                return CountdownPayload.HIDDEN;
+            }
+            return new CountdownPayload(true, secs, CountdownPayload.PHASE_WAITING, "", 0xFFFFFF);
+        }
+        if (this.phase == Phase.WARNING && this.activeColor != null) {
+            return new CountdownPayload(true, secs, CountdownPayload.PHASE_WARNING,
+                    this.activeColor.getDisplayName(), this.activeColor.getTextRgb());
+        }
+        if (this.phase == Phase.DISAPPEARED) {
+            return new CountdownPayload(true, secs, CountdownPayload.PHASE_DISAPPEARED, "", 0xFFCC66);
+        }
+        return CountdownPayload.HIDDEN;
+    }
+
+    public void syncCountdown(MinecraftServer server) {
+        CountdownPayload payload = buildCountdownPayload(server);
+        for (ServerPlayerEntity player : server.getPlayerManager().getPlayerList()) {
+            if (ServerPlayNetworking.canSend(player, CountdownPayload.ID)) {
+                ServerPlayNetworking.send(player, payload);
+            }
+        }
+    }
+
+    public void sendCountdownTo(ServerPlayerEntity player, MinecraftServer server) {
+        if (ServerPlayNetworking.canSend(player, CountdownPayload.ID)) {
+            ServerPlayNetworking.send(player, buildCountdownPayload(server));
+        }
     }
 
     private void startNewRound(MinecraftServer server, List<ServerPlayerEntity> eligible) {
@@ -178,6 +245,7 @@ public class ColorFloorManager {
             player.networkHandler.sendPacket(new TitleS2CPacket(title));
             playSound(player, SoundEvents.ENTITY_EXPERIENCE_ORB_PICKUP, 1.0f, 1.0f);
         }
+        syncCountdown(server);
     }
 
     private void triggerDisappear(MinecraftServer server, List<ServerPlayerEntity> eligible) {
@@ -211,7 +279,9 @@ public class ColorFloorManager {
             int py = player.getBlockY();
             int pz = player.getBlockZ();
 
-            int minY = Math.max(world.getBottomY(), py - downRadius);
+            int minY = this.config.disappearDownToBedrock
+                    ? world.getBottomY()
+                    : Math.max(world.getBottomY(), py - downRadius);
             int maxY = Math.min(world.getTopY() - 1, py + upRadius);
 
             for (int x = px - hRadius; x <= px + hRadius; x++) {
@@ -256,6 +326,7 @@ public class ColorFloorManager {
             player.networkHandler.sendPacket(new TitleS2CPacket(disappearTitle));
             playSound(player, SoundEvents.BLOCK_GLASS_BREAK, 1.0f, 0.8f);
         }
+        syncCountdown(server);
     }
 
     private void checkUnsafePlayers(List<ServerPlayerEntity> eligible, ColorType target) {
@@ -267,16 +338,16 @@ public class ColorFloorManager {
             }
 
             if (isStandingOnColor(player, target)) {
-                this.unsafeTicksByPlayer.put(player.getUuid(), 0);
+                this.unsafeTicksByPlayer.put(id, 0);
             } else {
-                int ticks = this.unsafeTicksByPlayer.getOrDefault(player.getUuid(), 0) + 1;
+                int ticks = this.unsafeTicksByPlayer.getOrDefault(id, 0) + 1;
                 if (ticks >= this.config.killDelayTicks) {
                     this.unsafeTicksByPlayer.remove(id);
                     this.roundParticipants.remove(id);
                     ServerWorld world = player.getServerWorld();
                     player.damage(world.getDamageSources().outOfWorld(), Float.MAX_VALUE);
                 } else {
-                    this.unsafeTicksByPlayer.put(player.getUuid(), ticks);
+                    this.unsafeTicksByPlayer.put(id, ticks);
                 }
             }
         }
@@ -315,7 +386,7 @@ public class ColorFloorManager {
         this.roundParticipants.clear();
         this.activeColor = null;
         this.phase = Phase.WAITING;
-        this.phaseTicksRemaining = this.config.intervalSeconds * 20;
+        this.phaseTicksRemaining = rollNextIntervalTicks();
 
         Text restored = Text.literal("Blocks restored!")
                 .setStyle(Style.EMPTY.withColor(0x77FF77));
@@ -324,6 +395,7 @@ public class ColorFloorManager {
             player.networkHandler.sendPacket(new OverlayMessageS2CPacket(restored));
             playSound(player, SoundEvents.ENTITY_PLAYER_LEVELUP, 0.5f, 1.3f);
         }
+        syncCountdown(server);
     }
 
     public int restoreAllBlocks(MinecraftServer server) {
@@ -342,7 +414,7 @@ public class ColorFloorManager {
         this.savedBlocks.clear();
         if (this.phase == Phase.DISAPPEARED) {
             this.phase = Phase.WAITING;
-            this.phaseTicksRemaining = this.config.intervalSeconds * 20;
+            this.phaseTicksRemaining = rollNextIntervalTicks();
             this.activeColor = null;
             this.unsafeTicksByPlayer.clear();
             this.roundParticipants.clear();
@@ -350,6 +422,7 @@ public class ColorFloorManager {
         if (restoredCount > 0) {
             this.logger.info("Restored {} blocks.", restoredCount);
         }
+        syncCountdown(server);
         return restoredCount;
     }
 
@@ -359,7 +432,8 @@ public class ColorFloorManager {
         if (!isSolid(world, feet) && !isSolid(world, feet.up())) {
             return;
         }
-        for (int dy = 1; dy <= 16; dy++) {
+        int maxDy = world.getTopY() - 2 - feet.getY();
+        for (int dy = 1; dy <= maxDy; dy++) {
             BlockPos candidate = feet.up(dy);
             if (!isSolid(world, candidate) && !isSolid(world, candidate.up())) {
                 player.requestTeleport(player.getX(), candidate.getY(), player.getZ());

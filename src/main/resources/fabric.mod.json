@@ -3,7 +3,7 @@
   "id": "colorfloor",
   "version": "${version}",
   "name": "Color Floor",
-  "description": "Every so often, a color name pops up on your screen. Stand on that color before every other block disappears for 10 to 15 seconds!",
+  "description": "Every so often, a color name pops up on your screen. Stand on that color before every other block disappears all the way down to bedrock for 10 to 15 seconds!",
   "authors": [
     "ColorFloor"
   ],
@@ -12,6 +12,9 @@
   "entrypoints": {
     "main": [
       "com.colorfloor.ColorFloorMod"
+    ],
+    "client": [
+      "com.colorfloor.ColorFloorClient"
     ]
   },
   "depends": {
