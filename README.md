@@ -3,17 +3,23 @@
 Every so often, a color name pops up big on your screen. Stand on a block of that color before the countdown hits zero — because every block that is NOT that color across your **entire render distance** disappears **all the way down to bedrock** for 10 to 15 seconds! Missing the color never instant-kills you — you simply drop naturally (so you can survive with water clutches, feather falling, or landing on a safe ledge!).
 
 ## Download & Install
-1. Go to the **Releases** page on the right side of this repo and download the jar matching your Minecraft version:
-   - `colorfloor-1.3.0+mc1.21.1.jar` *(includes bundled FastAsyncWorldEdit jar-in-jar)*
-   - `colorfloor-1.3.0+mc1.21.4.jar`
-   - `colorfloor-1.3.0+mc1.21.5.jar`
-   - `colorfloor-1.3.0+mc1.21.8.jar`
-   - `colorfloor-1.3.0+mc1.21.11.jar`
-   - `colorfloor-1.3.0+mc26.1.2.jar` *(Java 25+)*
-   - `colorfloor-1.3.0+mc26.2.jar` *(Java 25+)*
-   - `colorfloor-1.3.0+mc26.3.jar` *(Java 25+)*
-   - `colorfloor-1.3.0+mc26.4.1.jar` *(Java 25+)*
-2. Put it inside your `.minecraft/mods/` folder (along with **Fabric Loader** and **Fabric API** for your Minecraft version).
+1. Go to the **Releases** page on the right side of this repo and download the jar matching your mod loader and Minecraft version:
+
+   **Fabric:**
+   - `colorfloor-fabric-1.3.0+mc1.21.1.jar` *(includes bundled FastAsyncWorldEdit jar-in-jar)*
+   - `colorfloor-fabric-1.3.0+mc1.21.4.jar`
+   - `colorfloor-fabric-1.3.0+mc1.21.5.jar`
+   - `colorfloor-fabric-1.3.0+mc1.21.8.jar`
+   - `colorfloor-fabric-1.3.0+mc1.21.11.jar`
+   - `colorfloor-fabric-1.3.0+mc26.1.2.jar` *(Java 25+)*
+   - `colorfloor-fabric-1.3.0+mc26.2.jar` *(Java 25+)*
+   - `colorfloor-fabric-1.3.0+mc26.3.jar` *(Java 25+)*
+   - `colorfloor-fabric-1.3.0+mc26.4.1.jar` *(Java 25+)*
+
+   **Forge:**
+   - `colorfloor-forge-1.3.0+mc1.20.1.jar` *(Forge 47+, Java 17+)*
+
+2. Put it inside your `.minecraft/mods/` folder (Fabric jars need **Fabric Loader** + **Fabric API**; Forge jar needs **Forge 47+**).
    - For the **top-left HUD countdown**, install the mod on the client too (dedicated servers still let vanilla clients join safely, they just won't see the top-left HUD box).
 3. Launch the game once and `config/colorfloor.json` will appear automatically!
    - *Upgrading from an older version?* Delete your old `config/colorfloor.json` to get the new defaults (old removed fields are also ignored and stripped automatically on reload).
@@ -58,5 +64,6 @@ A copy of the default config is also in `example-config/colorfloor.json`.
 
 ## Building Locally
 - Configured for **Gradle 9.8.0+** and **Java 25** (builds `1.21.x` targeting Java 21 bytecode via `net.fabricmc.fabric-loom-remap`, and `26.x` targeting Java 25 bytecode via `net.fabricmc.fabric-loom`).
-- Run `./build-all.sh` (or `GRADLE_OFFLINE=0 ./build-all.sh` on first run to download dependencies), then grab all 9 jars from `release/`.
-- To build only `1.21.1`, run `./gradlew build` and grab `build/libs/colorfloor-1.3.0+mc1.21.1.jar`.
+- Run `./build-all.sh` (or `GRADLE_OFFLINE=0 ./build-all.sh` on first run to download dependencies), then grab all 10 jars (9 Fabric + 1 Forge) from `release/`.
+- To build only Fabric `1.21.1`, run `./gradlew build` and grab `build/libs/colorfloor-fabric-1.3.0+mc1.21.1.jar`.
+- To build only Forge `1.20.1`, run `JAVA_HOME=/usr/lib/jvm/java-21-openjdk forge/1.20.1/gradlew -p forge/1.20.1 build`.

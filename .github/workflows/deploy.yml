@@ -17,7 +17,14 @@ jobs:
       - name: Check out code
         uses: actions/checkout@v5
 
-      - name: Set up Java 25
+      - name: Set up Java 21 (for Forge 1.20.1)
+        id: java21
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Set up Java 25 (for Fabric)
         uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
@@ -28,10 +35,11 @@ jobs:
         with:
           gradle-version: '9.8.0'
 
-      - name: Build all Minecraft version jars
+      - name: Build all Fabric and Forge jars
         env:
           GRADLE_BIN: gradle
           GRADLE_OFFLINE: '0'
+          FORGE_JAVA_HOME: ${{ steps.java21.outputs.path }}
         run: ./build-all.sh
 
       - name: Upload built jar artifacts
