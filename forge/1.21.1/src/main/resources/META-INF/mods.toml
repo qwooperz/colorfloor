@@ -1,0 +1,26 @@
+modLoader="javafml"
+loaderVersion="[52,)"
+license="MIT"
+
+[[mods]]
+modId="colorfloor"
+version="${mod_version}"
+displayName="Color Floor"
+authors="ColorFloor"
+description='''
+Every so often, a color name pops up on your screen. Stand on that color before every other block across render distance disappears all the way down to bedrock for 10 to 15 seconds!
+'''
+
+[[dependencies.colorfloor]]
+modId="forge"
+mandatory=true
+versionRange="[52,)"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.colorfloor]]
+modId="minecraft"
+mandatory=true
+versionRange="[1.21.1,1.22)"
+ordering="NONE"
+side="BOTH"

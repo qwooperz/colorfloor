@@ -32,18 +32,20 @@ for ver in 1.21.4 1.21.5 1.21.8 1.21.11 26.1.2 26.2 26.3 26.4.1; do
     cp "$ROOT_DIR/versions/$ver/build/libs/colorfloor-fabric-${MOD_VERSION}+mc${ver}.jar" "$RELEASE_DIR/"
 done
 
-# Build Forge 1.20.1 using its Gradle 8.8 wrapper and Java 21 (compiles to Java 17 bytecode)
-echo "=== Building Forge Minecraft 1.20.1 ==="
-FORGE_FLAGS=""
+# Build all Forge version projects using their Gradle 8.8 wrappers (--no-daemon avoids ForgeGradle 6 daemon state bug)
+FORGE_FLAGS="--no-daemon"
 if [ "$GRADLE_OFFLINE" = "1" ]; then
-    FORGE_FLAGS="--offline"
+    FORGE_FLAGS="--no-daemon --offline"
 fi
-if [ -d "$FORGE_JAVA_HOME" ]; then
-    JAVA_HOME="$FORGE_JAVA_HOME" "$ROOT_DIR/forge/1.20.1/gradlew" -p "$ROOT_DIR/forge/1.20.1" build $FORGE_FLAGS
-else
-    "$ROOT_DIR/forge/1.20.1/gradlew" -p "$ROOT_DIR/forge/1.20.1" build $FORGE_FLAGS
-fi
-cp "$ROOT_DIR/forge/1.20.1/build/libs/colorfloor-forge-${MOD_VERSION}+mc1.20.1.jar" "$RELEASE_DIR/"
+for ver in 1.19.2 1.20.1 1.20.4 1.21.1; do
+    echo "=== Building Forge Minecraft $ver ==="
+    if [ -d "$FORGE_JAVA_HOME" ]; then
+        JAVA_HOME="$FORGE_JAVA_HOME" "$ROOT_DIR/forge/$ver/gradlew" -p "$ROOT_DIR/forge/$ver" build $FORGE_FLAGS
+    else
+        "$ROOT_DIR/forge/$ver/gradlew" -p "$ROOT_DIR/forge/$ver" build $FORGE_FLAGS
+    fi
+    cp "$ROOT_DIR/forge/$ver/build/libs/colorfloor-forge-${MOD_VERSION}+mc${ver}.jar" "$RELEASE_DIR/"
+done
 
 echo ""
 echo "=== Built release jars ==="
