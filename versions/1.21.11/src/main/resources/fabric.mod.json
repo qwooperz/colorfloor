@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "id": "colorfloor",
+  "version": "${version}",
+  "name": "Color Floor",
+  "description": "Every so often, a color name pops up on your screen. Stand on that color before every other block across render distance disappears all the way down to bedrock for 10 to 15 seconds!",
+  "authors": [
+    "ColorFloor"
+  ],
+  "license": "MIT",
+  "environment": "*",
+  "entrypoints": {
+    "main": [
+      "com.colorfloor.ColorFloorMod"
+    ],
+    "client": [
+      "com.colorfloor.ColorFloorClient"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.15.0",
+    "minecraft": "~1.21.11",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}

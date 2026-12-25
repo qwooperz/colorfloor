@@ -4,6 +4,7 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.network.packet.s2c.play.ChunkDataS2CPacket;
+import net.minecraft.network.packet.s2c.play.LightUpdateS2CPacket;
 import net.minecraft.network.packet.s2c.play.OverlayMessageS2CPacket;
 import net.minecraft.network.packet.s2c.play.SubtitleS2CPacket;
 import net.minecraft.network.packet.s2c.play.TitleFadeS2CPacket;
@@ -11,6 +12,7 @@ import net.minecraft.network.packet.s2c.play.TitleS2CPacket;
 import net.minecraft.registry.RegistryKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.server.world.ServerLightingProvider;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.sound.SoundCategory;
 import net.minecraft.sound.SoundEvent;
@@ -34,6 +36,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
+import java.util.UUID;
 
 public class ColorFloorManager {
     private static final BlockState AIR_STATE = Blocks.AIR.getDefaultState();
@@ -81,6 +84,8 @@ public class ColorFloorManager {
         }
     }
 
+    private record SavedPlayerPos(RegistryKey<World> worldKey, double x, double y, double z) {}
+
     private final Logger logger;
     private final Random random = new Random();
     private ColorFloorConfig config;
@@ -88,9 +93,11 @@ public class ColorFloorManager {
     private Phase phase = Phase.WAITING;
     private int phaseTicksRemaining;
     private ColorType activeColor = null;
+    private int lightGeneration = 0;
 
     // Compact per-chunk-section snapshots (PalettedContainer + 512-byte bitmask) for low memory at render distance
     private final Map<RegistryKey<World>, Map<Long, List<SectionSnapshot>>> savedChunks = new HashMap<>();
+    private final Map<UUID, SavedPlayerPos> roundStartPositions = new HashMap<>();
 
     public ColorFloorManager(ColorFloorConfig config, Logger logger) {
         this.config = config;
@@ -289,6 +296,17 @@ public class ColorFloorManager {
 
         this.phase = Phase.DISAPPEARED;
         this.phaseTicksRemaining = durationSeconds * 20;
+        this.lightGeneration++;
+        int currentGen = this.lightGeneration;
+        this.roundStartPositions.clear();
+        for (ServerPlayerEntity player : eligible) {
+            this.roundStartPositions.put(player.getUuid(), new SavedPlayerPos(
+                    player.getServerWorld().getRegistryKey(),
+                    player.getX(),
+                    player.getY(),
+                    player.getZ()
+            ));
+        }
 
         int hRadius = this.config.getEffectiveHorizontalRadius(server);
         int chunkRadius = (hRadius + 15) >> 4;
@@ -367,6 +385,7 @@ public class ColorFloorManager {
                     Heightmap.populateHeightmaps(chunk, HEIGHTMAP_TYPES);
                     chunk.setNeedsSaving(true);
                     sendChunkToWatchers(world, chunk);
+                    relightAndSyncChunk(server, world, chunk, currentGen);
                 }
             }
         }
@@ -480,7 +499,9 @@ public class ColorFloorManager {
     }
 
     private void finishRound(MinecraftServer server) {
+        Map<UUID, SavedPlayerPos> teleportTargets = new HashMap<>(this.roundStartPositions);
         restoreAllBlocks(server, true);
+        this.roundStartPositions.clear();
         this.activeColor = null;
         this.phase = Phase.WAITING;
         this.phaseTicksRemaining = rollNextIntervalTicks();
@@ -488,6 +509,12 @@ public class ColorFloorManager {
         Text restored = Text.literal("Blocks restored!")
                 .setStyle(Style.EMPTY.withColor(0x77FF77));
         for (ServerPlayerEntity player : server.getPlayerManager().getPlayerList()) {
+            SavedPlayerPos saved = teleportTargets.get(player.getUuid());
+            if (saved != null && player.isAlive()
+                    && player.getServerWorld().getRegistryKey().equals(saved.worldKey())) {
+                player.fallDistance = 0.0f;
+                player.requestTeleport(saved.x(), saved.y(), saved.z());
+            }
             nudgeOutOfSolidBlocks(player);
             player.networkHandler.sendPacket(new OverlayMessageS2CPacket(restored));
             playSound(player, SoundEvents.ENTITY_PLAYER_LEVELUP, 0.5f, 1.3f);
@@ -502,6 +529,8 @@ public class ColorFloorManager {
     public int restoreAllBlocks(MinecraftServer server, boolean sendPackets) {
         int restoredCount = 0;
         int restoredChunks = 0;
+        this.lightGeneration++;
+        int currentGen = this.lightGeneration;
 
         for (Map.Entry<RegistryKey<World>, Map<Long, List<SectionSnapshot>>> dimEntry : this.savedChunks.entrySet()) {
             ServerWorld world = server.getWorld(dimEntry.getKey());
@@ -551,6 +580,7 @@ public class ColorFloorManager {
                     chunk.setNeedsSaving(true);
                     if (sendPackets) {
                         sendChunkToWatchers(world, chunk);
+                        relightAndSyncChunk(server, world, chunk, currentGen);
                     }
                 }
             }
@@ -578,6 +608,36 @@ public class ColorFloorManager {
             return;
         }
         ChunkDataS2CPacket packet = new ChunkDataS2CPacket(chunk, world.getLightingProvider(), null, null);
+        for (ServerPlayerEntity player : watchers) {
+            player.networkHandler.sendPacket(packet);
+        }
+    }
+
+    private void relightAndSyncChunk(MinecraftServer server, ServerWorld world, WorldChunk chunk, int gen) {
+        ChunkPos chunkPos = chunk.getPos();
+        ServerLightingProvider lighting = world.getChunkManager().getLightingProvider();
+        ChunkSection[] sections = chunk.getSectionArray();
+        int bottomSectionY = world.getBottomSectionCoord();
+        for (int i = 0; i < sections.length; i++) {
+            ChunkSection section = sections[i];
+            lighting.setSectionStatus(ChunkSectionPos.from(chunkPos, bottomSectionY + i), section == null || section.isEmpty());
+        }
+        chunk.setLightOn(false);
+        lighting.light(chunk, false).thenRun(() -> server.execute(() -> {
+            if (this.lightGeneration != gen) {
+                return;
+            }
+            sendLightUpdateToWatchers(world, chunkPos);
+        }));
+    }
+
+    private void sendLightUpdateToWatchers(ServerWorld world, ChunkPos chunkPos) {
+        List<ServerPlayerEntity> watchers = world.getChunkManager().chunkLoadingManager
+                .getPlayersWatchingChunk(chunkPos, false);
+        if (watchers.isEmpty()) {
+            return;
+        }
+        LightUpdateS2CPacket packet = new LightUpdateS2CPacket(chunkPos, world.getLightingProvider(), null, null);
         for (ServerPlayerEntity player : watchers) {
             player.networkHandler.sendPacket(packet);
         }

@@ -3,9 +3,17 @@
 Every so often, a color name pops up big on your screen. Stand on a block of that color before the countdown hits zero — because every block that is NOT that color across your **entire render distance** disappears **all the way down to bedrock** for 10 to 15 seconds! Missing the color never instant-kills you — you simply drop naturally (so you can survive with water clutches, feather falling, or landing on a safe ledge!).
 
 ## Download & Install
-1. Go to the **Releases** page on the right side of this repo and download `colorfloor-1.2.0.jar`.
-2. Put it inside your `.minecraft/mods/` folder (along with **Fabric Loader** and **Fabric API** for Minecraft **1.21.1**).
-   - **Single-jar install:** FastAsyncWorldEdit (`worldedit-fabric-mc1.21.1-2.15.1-SNAPSHOT-dist.jar`) is bundled inside `colorfloor-1.2.0.jar` via Fabric jar-in-jar, so you do **not** need to install a second jar.
+1. Go to the **Releases** page on the right side of this repo and download the jar matching your Minecraft version:
+   - `colorfloor-1.2.0+mc1.21.1.jar` *(includes bundled FastAsyncWorldEdit jar-in-jar)*
+   - `colorfloor-1.2.0+mc1.21.4.jar`
+   - `colorfloor-1.2.0+mc1.21.5.jar`
+   - `colorfloor-1.2.0+mc1.21.8.jar`
+   - `colorfloor-1.2.0+mc1.21.11.jar`
+   - `colorfloor-1.2.0+mc26.1.2.jar` *(Java 25+)*
+   - `colorfloor-1.2.0+mc26.2.jar` *(Java 25+)*
+   - `colorfloor-1.2.0+mc26.3.jar` *(Java 25+)*
+   - `colorfloor-1.2.0+mc26.4.1.jar` *(Java 25+)*
+2. Put it inside your `.minecraft/mods/` folder (along with **Fabric Loader** and **Fabric API** for your Minecraft version).
    - For the **top-left HUD countdown**, install the mod on the client too (dedicated servers still let vanilla clients join safely, they just won't see the top-left HUD box).
 3. Launch the game once and `config/colorfloor.json` will appear automatically!
    - *Upgrading from an older version?* Delete your old `config/colorfloor.json` to get the new defaults (old removed fields are also ignored and stripped automatically on reload).
@@ -49,5 +57,6 @@ A copy of the default config is also in `example-config/colorfloor.json`.
 - `/colorfloor status` — shows current phase, interval mode, countdown status, color, and time left
 
 ## Building Locally
-- Configured for **Gradle 9.8.0+**, **Java 25** (to run Gradle/Loom `1.19.3`), and compiles to **Java 21** bytecode for Minecraft `1.21.1`.
-- Run `gradle build` (or `./gradlew build`), then grab `build/libs/colorfloor-1.2.0.jar`.
+- Configured for **Gradle 9.8.0+** and **Java 25** (builds `1.21.x` targeting Java 21 bytecode via `net.fabricmc.fabric-loom-remap`, and `26.x` targeting Java 25 bytecode via `net.fabricmc.fabric-loom`).
+- Run `./build-all.sh` (or `GRADLE_FLAGS="" ./build-all.sh` on first run to download dependencies), then grab all 9 jars from `release/`.
+- To build only `1.21.1`, run `./gradlew build` and grab `build/libs/colorfloor-1.2.0+mc1.21.1.jar`.
