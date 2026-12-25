@@ -506,14 +506,22 @@ public class ColorFloorManager {
         this.phase = Phase.WAITING;
         this.phaseTicksRemaining = rollNextIntervalTicks();
 
-        Text restored = Text.literal("Blocks restored!")
+           Text restored = Text.literal("Blocks restored!")
                 .setStyle(Style.EMPTY.withColor(0x77FF77));
         for (ServerPlayerEntity player : server.getPlayerManager().getPlayerList()) {
             SavedPlayerPos saved = teleportTargets.get(player.getUuid());
             if (saved != null && player.isAlive()
                     && player.getServerWorld().getRegistryKey().equals(saved.worldKey())) {
-                player.fallDistance = 0.0f;
-                player.requestTeleport(saved.x(), saved.y(), saved.z());
+                ServerWorld world = player.getServerWorld();
+                BlockPos currentPos = player.getBlockPos();
+                BlockPos savedPos = BlockPos.ofFloored(saved.x(), saved.y(), saved.z());
+                boolean startedOnSurface = world.isSkyVisible(savedPos);
+                boolean endedInCave = !world.isSkyVisible(currentPos) && player.getY() < saved.y() - 3.0;
+
+                if (startedOnSurface && endedInCave) {
+                    player.fallDistance = 0.0f;
+                    player.requestTeleport(saved.x(), saved.y(), saved.z());
+                }
             }
             nudgeOutOfSolidBlocks(player);
             player.networkHandler.sendPacket(new OverlayMessageS2CPacket(restored));
@@ -521,6 +529,7 @@ public class ColorFloorManager {
         }
         syncCountdown(server);
     }
+
 
     public int restoreAllBlocks(MinecraftServer server) {
         return restoreAllBlocks(server, true);
