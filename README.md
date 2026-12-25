@@ -16,7 +16,7 @@ Don't worry, missing the color doesn't instant-kill you. You just fall normally,
 1. Click **Releases** on the right side of this page and download the file that matches your Minecraft version and mod loader:
 
    **Fabric:**
-   - `colorfloor-fabric-1.5.1+mc1.21.1.jar` *(requires FastAsyncWorldEdit / WorldEdit installed separately)*
+   - `colorfloor-fabric-1.5.1+mc1.21.1.jar`
    - `colorfloor-fabric-1.5.1+mc1.21.4.jar`
    - `colorfloor-fabric-1.5.1+mc1.21.5.jar`
    - `colorfloor-fabric-1.5.1+mc1.21.8.jar`

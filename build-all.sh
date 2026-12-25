@@ -22,7 +22,7 @@ build_fabric() {
     fi
 }
 
-# Build root Fabric project (1.21.1 with bundled FastAsyncWorldEdit jar-in-jar)
+# Build root Fabric project (1.21.1)
 build_fabric "1.21.1"
 cp "$ROOT_DIR/build/libs/colorfloor-fabric-${MOD_VERSION}+mc1.21.1.jar" "$RELEASE_DIR/"
 
